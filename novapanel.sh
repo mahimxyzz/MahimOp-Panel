@@ -229,15 +229,16 @@ nova_cli() { use_runtime_path; (cd "$APP_DIR" && "$(node_bin)" --import tsx --di
 # ---------------------------------------------------------------- provisioning --
 step_system_tools() {
     local need=() t
-    for t in curl tar xz unzip openssl git; do command -v "$t" >/dev/null 2>&1 || need+=("$t"); done
+    for t in curl tar xz unzip openssl git python3; do command -v "$t" >/dev/null 2>&1 || need+=("$t"); done
+    python3 -c "import ensurepip" >/dev/null 2>&1 || need+=(python3-venv)
     (( ${#need[@]} == 0 )) && return 0
     if command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         as_root apt-get update -qq
-        as_root apt-get install -y -qq curl ca-certificates tar xz-utils unzip openssl git procps
-    elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y -q curl ca-certificates tar xz unzip openssl git procps-ng
-    elif command -v yum >/dev/null 2>&1; then as_root yum install -y -q curl ca-certificates tar xz unzip openssl git procps-ng
-    elif command -v apk >/dev/null 2>&1; then as_root apk add --no-cache bash curl ca-certificates tar xz unzip openssl git procps
+        as_root apt-get install -y -qq curl ca-certificates tar xz-utils unzip openssl git procps python3 python3-venv python3-pip
+    elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y -q python3 curl ca-certificates tar xz unzip openssl git procps-ng
+    elif command -v yum >/dev/null 2>&1; then as_root yum install -y -q python3 curl ca-certificates tar xz unzip openssl git procps-ng
+    elif command -v apk >/dev/null 2>&1; then as_root apk add --no-cache bash python3 curl ca-certificates tar xz unzip openssl git procps
     else echo "Install these first: ${need[*]}"; return 1; fi
 }
 step_project_files() {
