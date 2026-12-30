@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import { ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -344,14 +343,6 @@ class ServerProcessManager {
         const managed = this.getOrCreateManaged(server.id, server.uuid, server.memory);
         const serverDir = this.getServerDir(server.uuid);
 
-        // App servers need no download: the launcher sets them up on first start.
-        if (String(server.software_type).startsWith('app-')) {
-            fs.mkdirSync(serverDir, { recursive: true });
-            await db.execute('UPDATE servers SET status = NULL, installed_at = CURRENT_TIMESTAMP WHERE id = ?', [server.id]);
-            this.emit(server.uuid, 'install completed', '');
-            return;
-        }
-
         await db.execute("UPDATE servers SET status = 'installing' WHERE id = ?", [server.id]);
         this.emit(server.uuid, 'install started', '');
 
@@ -454,7 +445,6 @@ class ServerProcessManager {
         }
 
         const serverDir = this.getServerDir(server.uuid);
-        const appLang = String(server.software_type).startsWith('app-') ? String(server.software_type).slice(4) : '';
         let mcVersion = envMap.MINECRAFT_VERSION || 'latest';
         if (mcVersion === 'latest' && fs.existsSync(path.join(serverDir, '.mc-version'))) {
             const detected = fs.readFileSync(path.join(serverDir, '.mc-version'), 'utf8').trim();
@@ -462,7 +452,7 @@ class ServerProcessManager {
         }
         const jarFile = envMap.SERVER_JARFILE || 'server.jar';
 
-        const javaCheck = appLang ? null : await ensureJavaRuntime(
+        const javaCheck = await ensureJavaRuntime(
             {
                 requestedImage: server.image,
                 mcVersion,
@@ -472,13 +462,12 @@ class ServerProcessManager {
             (msg) => this.appendLog(server.uuid, managed, msg, 'daemon message')
         );
 
-        if (javaCheck && (!javaCheck.runtime || !javaCheck.compatible)) {
+        if (!javaCheck.runtime || !javaCheck.compatible) {
             const errMsg = javaCheck.reason || `Compatible Java (${javaCheck.requiredMajor}+) is required.`;
             this.appendLog(server.uuid, managed, errMsg, 'daemon error');
             throw new Error(errMsg);
         }
 
-        if (!appLang) {
         // Ensure server.properties & eula.txt match allocation & EULA
         writeServerProperties(serverDir, server.primary_port || 25565, server.name);
         if (!fs.existsSync(path.join(serverDir, 'eula.txt'))) {
@@ -496,12 +485,9 @@ class ServerProcessManager {
             );
             await this.installServer(serverId);
         }
-        }
 
         // Build safe Java arguments without shell execution; cap heap safely and disable JLine/ANSI for piped stdin
-        const jvmArgs = appLang
-            ? [fileURLToPath(new URL('../apps/app-run.sh', import.meta.url)), appLang, envMap.MAIN_FILE || 'index.js']
-            : buildSafeServerJavaArgs(
+        const jvmArgs = buildSafeServerJavaArgs(
             server.startup,
             {
                 ...envMap,
@@ -517,7 +503,6 @@ class ServerProcessManager {
         managed.stopRequested = false;
         managed.startedAt = Date.now();
         this.emit(server.uuid, 'status', 'starting');
-        if (javaCheck?.runtime) {
         this.appendLog(
             server.uuid,
             managed,
@@ -530,13 +515,12 @@ class ServerProcessManager {
             formatConsoleLine(`Starting server runtime (Java ${javaCheck.runtime.rawVersion})...`),
             'console output'
         );
-        }
 
-        const child = spawn(javaCheck?.runtime?.path || 'bash', jvmArgs, {
+        const child = spawn(javaCheck.runtime.path, jvmArgs, {
             cwd: serverDir,
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
-                PATH: path.dirname(process.execPath) + ':' + (process.env.PATH || '/usr/local/bin:/usr/bin:/bin'),
+                PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
                 HOME: serverDir,
                 TMPDIR: process.env.TMPDIR || os.tmpdir(),
                 USER: process.env.USER || 'nova',
@@ -676,9 +660,7 @@ class ServerProcessManager {
 
         const stopCmd = server.config_stop || 'stop';
         try {
-            if (stopCmd === '^C') {
-                managed.process.kill('SIGINT');
-            } else if (managed.process.stdin?.writable) {
+            if (managed.process.stdin?.writable) {
                 managed.process.stdin.write(stopCmd + '\n');
             }
         } catch {
