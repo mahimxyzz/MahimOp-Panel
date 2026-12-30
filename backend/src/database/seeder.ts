@@ -418,6 +418,120 @@ const MINECRAFT_EGGS: EggSeedDefinition[] = [
     },
 ];
 
+const APP_EGGS: EggSeedDefinition[] = [
+    {
+        name: 'Python',
+        softwareType: 'python',
+        description: 'Run a Python app or bot. Packages in requirements.txt are installed on start.',
+        startup: 'python3 -u {{MAIN_FILE}}',
+        dockerImages: { 'Python (host version)': 'python:3' },
+        configFiles: {},
+        configStartup: {},
+        configStop: '^C',
+        variables: [
+            {
+                name: 'Main File',
+                description: 'The file to run.',
+                env_variable: 'MAIN_FILE',
+                default_value: 'main.py',
+                user_viewable: true,
+                user_editable: true,
+                rules: 'required|string|max:100',
+            },
+        ],
+    },
+    {
+        name: 'Node.js',
+        softwareType: 'nodejs',
+        description: 'Run a Node.js app or bot. Packages in package.json are installed on start.',
+        startup: 'node {{MAIN_FILE}}',
+        dockerImages: { 'Node.js (host version)': 'nodejs:system' },
+        configFiles: {},
+        configStartup: {},
+        configStop: '^C',
+        variables: [
+            {
+                name: 'Main File',
+                description: 'The file to run.',
+                env_variable: 'MAIN_FILE',
+                default_value: 'index.js',
+                user_viewable: true,
+                user_editable: true,
+                rules: 'required|string|max:100',
+            },
+        ],
+    },
+];
+
+async function seedEggs(nestId: number, defs: EggSeedDefinition[], features: string[]): Promise<void> {
+    for (const def of defs) {
+        const existingEgg = await db.queryOne<{ id: number; docker_images: string }>(
+            'SELECT id, docker_images FROM eggs WHERE nest_id = ? AND software_type = ?',
+            [nestId, def.softwareType]
+        );
+        if (existingEgg) {
+            try {
+                const parsed = JSON.parse(existingEgg.docker_images || '{}') as Record<string, string>;
+                let updated = false;
+                for (const [label, image] of Object.entries(def.dockerImages)) {
+                    if (!(label in parsed)) {
+                        parsed[label] = image;
+                        updated = true;
+                    }
+                }
+                if (updated) {
+                    await db.execute('UPDATE eggs SET docker_images = ? WHERE id = ?', [
+                        JSON.stringify(parsed),
+                        existingEgg.id,
+                    ]);
+                }
+            } catch {
+                // ignore malformed custom docker_images JSON
+            }
+        } else {
+            const eggRes = await db.execute(
+                `INSERT INTO eggs (
+                    uuid, nest_id, author, name, description, features, docker_images,
+                    file_denylist, startup, config_files, config_startup, config_logs, config_stop, software_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    crypto.randomUUID(),
+                    nestId,
+                    'parker@pterodactyl.io',
+                    def.name,
+                    def.description,
+                    JSON.stringify(features),
+                    JSON.stringify(def.dockerImages),
+                    JSON.stringify([]),
+                    def.startup,
+                    JSON.stringify(def.configFiles),
+                    JSON.stringify(def.configStartup),
+                    JSON.stringify({}),
+                    def.configStop,
+                    def.softwareType,
+                ]
+            );
+            for (const v of def.variables) {
+                await db.execute(
+                    `INSERT INTO egg_variables (
+                        egg_id, name, description, env_variable, default_value, user_viewable, user_editable, rules
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        eggRes.insertId,
+                        v.name,
+                        v.description,
+                        v.env_variable,
+                        v.default_value,
+                        v.user_viewable ? 1 : 0,
+                        v.user_editable ? 1 : 0,
+                        v.rules,
+                    ]
+                );
+            }
+        }
+    }
+}
+
 export async function runSeeders(): Promise<void> {
     await db.init();
 
@@ -480,72 +594,19 @@ export async function runSeeders(): Promise<void> {
         nest = { id: res.insertId };
     }
 
-    for (const def of MINECRAFT_EGGS) {
-        const existingEgg = await db.queryOne<{ id: number; docker_images: string }>(
-            'SELECT id, docker_images FROM eggs WHERE nest_id = ? AND software_type = ?',
-            [nest.id, def.softwareType]
-        );
-        if (existingEgg) {
-            try {
-                const parsed = JSON.parse(existingEgg.docker_images || '{}') as Record<string, string>;
-                let updated = false;
-                for (const [label, image] of Object.entries(def.dockerImages)) {
-                    if (!(label in parsed)) {
-                        parsed[label] = image;
-                        updated = true;
-                    }
-                }
-                if (updated) {
-                    await db.execute('UPDATE eggs SET docker_images = ? WHERE id = ?', [
-                        JSON.stringify(parsed),
-                        existingEgg.id,
-                    ]);
-                }
-            } catch {
-                // ignore malformed custom docker_images JSON
-            }
-        } else {
-            const eggRes = await db.execute(
-                `INSERT INTO eggs (
-                    uuid, nest_id, author, name, description, features, docker_images,
-                    file_denylist, startup, config_files, config_startup, config_logs, config_stop, software_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [
-                    crypto.randomUUID(),
-                    nest.id,
-                    'parker@pterodactyl.io',
-                    def.name,
-                    def.description,
-                    JSON.stringify(['eula', 'java_version', 'pid_limit']),
-                    JSON.stringify(def.dockerImages),
-                    JSON.stringify([]),
-                    def.startup,
-                    JSON.stringify(def.configFiles),
-                    JSON.stringify(def.configStartup),
-                    JSON.stringify({}),
-                    def.configStop,
-                    def.softwareType,
-                ]
-            );
-            for (const v of def.variables) {
-                await db.execute(
-                    `INSERT INTO egg_variables (
-                        egg_id, name, description, env_variable, default_value, user_viewable, user_editable, rules
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [
-                        eggRes.insertId,
-                        v.name,
-                        v.description,
-                        v.env_variable,
-                        v.default_value,
-                        v.user_viewable ? 1 : 0,
-                        v.user_editable ? 1 : 0,
-                        v.rules,
-                    ]
-                );
-            }
-        }
+    await seedEggs(nest.id, MINECRAFT_EGGS, ['eula', 'java_version', 'pid_limit']);
+
+    let appNest = await db.queryOne<{ id: number }>('SELECT id FROM nests WHERE name = ?', ['Programming']);
+    if (!appNest) {
+        const res = await db.execute('INSERT INTO nests (uuid, author, name, description) VALUES (?, ?, ?, ?)', [
+            crypto.randomUUID(),
+            'support@pterodactyl.io',
+            'Programming',
+            'Python and Node.js apps and bots.',
+        ]);
+        appNest = { id: res.insertId };
     }
+    await seedEggs(appNest.id, APP_EGGS, []);
 
     // 5. Seed default settings
     const defaultSettings: Record<string, string> = {

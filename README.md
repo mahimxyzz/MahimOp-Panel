@@ -64,3 +64,9 @@ npm test
 ## License
 
 MIT, see [LICENSE](LICENSE). Built on [Pterodactyl Panel](https://pterodactyl.io) 1.15.2's interface.
+
+## Python and Node.js servers
+
+Admin → Servers → Create New, then pick **Python** or **Node.js** as the software. Upload your code, set **Main File** on the Startup tab, and press Start. `requirements.txt` / `package.json` are installed on start.
+
+**Security:** there is no sandbox. Code runs as the panel's own system user and can read the panel's `.env`, database and other servers' files. Only give these servers to people you fully trust.

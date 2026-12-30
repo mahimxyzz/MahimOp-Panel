@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { config } from '../config/index';
 import { db } from '../database/driver';
+import { appCommands, AppRuntime, isAppRuntime, mainFile, writeStarter } from '../runtimes/appRuntime';
 import { ensureJavaRuntime } from '../minecraft/javaRuntimes';
 import { installMinecraftServer, SupportedSoftware, writeEulaFile, writeServerProperties } from '../minecraft/serverJars';
 import { logger } from '../utils/log';
@@ -343,6 +344,15 @@ class ServerProcessManager {
         const managed = this.getOrCreateManaged(server.id, server.uuid, server.memory);
         const serverDir = this.getServerDir(server.uuid);
 
+        if (isAppRuntime(server.software_type)) {
+            writeStarter(server.software_type, serverDir, envMap.MAIN_FILE);
+            await db.execute('UPDATE servers SET status = NULL, installed_at = CURRENT_TIMESTAMP WHERE id = ?', [
+                server.id,
+            ]);
+            this.emit(server.uuid, 'install completed', '');
+            return;
+        }
+
         await db.execute("UPDATE servers SET status = 'installing' WHERE id = ?", [server.id]);
         this.emit(server.uuid, 'install started', '');
 
@@ -432,6 +442,70 @@ class ServerProcessManager {
         );
     }
 
+    private async startApp(
+        runtime: AppRuntime,
+        server: any,
+        envMap: Record<string, string>,
+        managed: ManagedServer,
+        serverDir: string
+    ): Promise<void> {
+        writeStarter(runtime, serverDir, envMap.MAIN_FILE);
+        const file = mainFile(runtime, serverDir, envMap.MAIN_FILE);
+        const steps = appCommands(runtime, serverDir, file, Number(server.memory || 0));
+        const port = String(server.primary_port || 25565);
+        // Built from scratch so the panel's own secrets never reach user code.
+        const env = {
+            PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+            HOME: serverDir,
+            TMPDIR: process.env.TMPDIR || os.tmpdir(),
+            SERVER_PORT: port,
+            PORT: port,
+            TERM: 'dumb',
+            LANG: process.env.LANG || 'C.UTF-8',
+        };
+
+        managed.state = 'starting';
+        managed.stopRequested = false;
+        managed.startedAt = Date.now();
+        this.emit(server.uuid, 'status', 'starting');
+
+        const run = steps.pop()!;
+        for (const [cmd, args] of steps) {
+            this.appendLog(server.uuid, managed, `Preparing: ${path.basename(cmd)} ${args.join(' ')}`, 'daemon message');
+            const code = await new Promise<number | null>((resolve) => {
+                const step = spawn(cmd, args, { cwd: serverDir, env, stdio: ['pipe', 'pipe', 'pipe'] });
+                managed.process = step; // lets Stop and Kill interrupt an install
+                const log = (chunk: Buffer) => {
+                    for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+                        if (line) this.appendLog(server.uuid, managed, line, 'console output');
+                    }
+                };
+                step.stdout?.on('data', log);
+                step.stderr?.on('data', log);
+                step.on('error', (err) => {
+                    this.appendLog(server.uuid, managed, `Process error: ${err.message}`, 'daemon error');
+                    resolve(1);
+                });
+                step.on('close', resolve);
+            });
+            if (managed.stopTimer) clearTimeout(managed.stopTimer);
+            managed.stopTimer = null;
+            managed.process = null;
+            if (code !== 0 || managed.stopRequested) {
+                managed.state = 'offline';
+                managed.startedAt = null;
+                this.emit(server.uuid, 'status', 'offline');
+                if (!managed.stopRequested) {
+                    this.appendLog(server.uuid, managed, 'Dependency setup failed; see the output above.', 'daemon error');
+                }
+                return;
+            }
+        }
+
+        this.attachProcess(spawn(run[0], run[1], { cwd: serverDir, env, stdio: ['pipe', 'pipe', 'pipe'] }), server, managed);
+        this.markServerRunning(server.uuid, managed);
+    }
+
     async startServer(serverId: number): Promise<void> {
         const [{ server, envMap }, defaultJavaSetting] = await Promise.all([
             this.loadServerContext(serverId),
@@ -445,6 +519,10 @@ class ServerProcessManager {
         }
 
         const serverDir = this.getServerDir(server.uuid);
+        if (isAppRuntime(server.software_type)) {
+            await this.startApp(server.software_type, server, envMap, managed, serverDir);
+            return;
+        }
         let mcVersion = envMap.MINECRAFT_VERSION || 'latest';
         if (mcVersion === 'latest' && fs.existsSync(path.join(serverDir, '.mc-version'))) {
             const detected = fs.readFileSync(path.join(serverDir, '.mc-version'), 'utf8').trim();
@@ -531,6 +609,11 @@ class ServerProcessManager {
             },
         });
 
+        this.attachProcess(child, server, managed);
+    }
+
+    private attachProcess(child: ChildProcess, server: any, managed: ManagedServer): void {
+        const serverId: number = server.id;
         managed.process = child;
 
         let doneToken = ')! For help, type ';
@@ -660,7 +743,9 @@ class ServerProcessManager {
 
         const stopCmd = server.config_stop || 'stop';
         try {
-            if (managed.process.stdin?.writable) {
+            if (stopCmd === '^C') {
+                managed.process.kill('SIGINT');
+            } else if (managed.process.stdin?.writable) {
                 managed.process.stdin.write(stopCmd + '\n');
             }
         } catch {
