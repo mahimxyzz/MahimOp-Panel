@@ -1,11 +1,35 @@
 /* Overview dashboard, command bar, log viewer and player tools. */
 (function () {
     'use strict';
+    const LINKS = [
+        ['YouTube', 'https://www.youtube.com/@mahimxyz', 'yt', 'M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6z'],
+        ['Discord', 'https://discord.gg/5tKr4ECx9j', 'dc', 'M20.3 4.4A19.8 19.8 0 0 0 15.4 2.9l-.6 1.3a18.3 18.3 0 0 0-5.5 0l-.6-1.3a19.7 19.7 0 0 0-4.9 1.5C.5 9 -.3 13.6.1 18.1a19.9 19.9 0 0 0 6 3l1.3-2.1a13 13 0 0 1-1.9-.9l.4-.3a14.2 14.2 0 0 0 12.2 0l.4.3c-.6.4-1.2.7-1.9.9l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.2-.8-9.7-3.6-13.7zM8 15.3c-1.2 0-2.2-1.1-2.2-2.4S6.8 10.5 8 10.5s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z'],
+    ];
     const social = () => { const n = document.createElement('div'); n.className = 'np-social';
-        for (const [text, href, c] of [['▶ YouTube', 'https://www.youtube.com/@mahimxyz', 'yt'], ['Discord', 'https://discord.gg/5tKr4ECx9j', 'dc']])
-            n.append(Object.assign(document.createElement('a'), { textContent: text, href, className: c, target: '_blank', rel: 'noopener noreferrer' }));
+        for (const [text, href, c, d] of LINKS) {
+            const link = Object.assign(document.createElement('a'), { href, className: c, target: '_blank', rel: 'noopener noreferrer' });
+            link.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="' + d + '"/></svg><span>' + text + '</span>';
+            n.append(link);
+        }
         return n; };
-    if (!window.PterodactylUser) { const n = social(); n.classList.add('np-float'); document.body.append(n); return; }
+    // The login page is a prebuilt bundle, so the sign-up link is added under its form.
+    function signupLink() {
+        const form = location.pathname === '/auth/login' && document.querySelector('#app form');
+        const old = document.querySelector('.np-signup');
+        if (!form) { if (old) old.remove(); return; }
+        if (old) return;
+        const p = Object.assign(document.createElement('p'), { className: 'np-signup', textContent: 'New here? ' });
+        p.append(Object.assign(document.createElement('a'), { href: '/auth/register', textContent: 'Create an account' }));
+        form.after(p);
+    }
+    if (!window.PterodactylUser) {
+        const n = social(); n.classList.add('np-float'); document.body.append(n);
+        if (window.SiteConfiguration && window.SiteConfiguration.registration) {
+            new MutationObserver(signupLink).observe(document.body, { childList: true, subtree: true });
+            signupLink();
+        }
+        return;
+    }
     const h = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
     const btn = (text, onclick) => h('button', { type: 'button', className: 'nv-btn', textContent: text, onclick });
     const token = () => decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || '');
@@ -19,50 +43,10 @@
     const note = (m) => { const n = h('div', { className: 'nv-toast', textContent: m }); document.body.append(n); setTimeout(() => n.remove(), 3000); };
     const attempt = (p, ok) => p.then(() => note(ok)).catch((e) => note(e.message));
     const power = (id, signal) => call('/servers/' + id + '/power', { signal });
-    const backup = (id) => call('/servers/' + id + '/backups', {});
-    const tiles = h('div', { className: 'np-tiles' }), graphs = h('div', { className: 'np-tiles' }), rows = h('div', { className: 'np-panel' }), feed = h('div', { className: 'np-panel' });
-    const history = { 'CPU %': [], 'Memory GB': [] };
-    function graph(label, data) {
-        const max = Math.max(...data, 1), box = h('div', { className: 'np-tile np-graph' }, h('small', { textContent: label + ': ' + data[data.length - 1].toFixed(1) + ' (peak ' + max.toFixed(1) + ')' }));
-        const pts = data.map((v, i) => (i * 100 / 39) + ',' + (30 - (v / max) * 28)).join(' ');
-        box.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 100 31" preserveAspectRatio="none"><polyline points="' + pts + '"/></svg>');
-        return box;
-    }
     const hour = new Date().getHours();
     const hero = h('div', { className: 'np-panel np-hero' }, h('h2', { textContent: (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + ', ' + window.PterodactylUser.username }),
         h('small', { textContent: 'Follow MahimXYZ for updates and join the Discord for help.' }), social());
-    const dash = h('div', { className: 'np-dash' }, hero, tiles, graphs, rows, feed);
-    async function refresh() {
-        if (!dash.isConnected || document.hidden) return;
-        try {
-            const list = (await (await call('?per_page=100')).json()).data;
-            const stats = await Promise.all(list.map((s) => call('/servers/' + s.attributes.identifier + '/resources')
-                .then((r) => r.json()).then((j) => j.attributes).catch(() => null)));
-            const live = stats.filter(Boolean);
-            const sum = (k) => live.reduce((a, s) => a + s.resources[k], 0);
-            const gb = (n) => (n / 1073741824).toFixed(1) + ' GB';
-            tiles.replaceChildren(...[['Servers', list.length], ['Online', live.filter((s) => s.current_state === 'running').length],
-                ['CPU in use', Math.round(sum('cpu_absolute')) + '%'], ['Memory in use', gb(sum('memory_bytes'))], ['Disk used', gb(sum('disk_bytes'))]]
-                .map(([k, v]) => h('div', { className: 'np-tile' }, h('small', { textContent: k }), h('b', { textContent: v }))));
-            [['CPU %', sum('cpu_absolute')], ['Memory GB', sum('memory_bytes') / 1073741824]].forEach(([k, v]) => { history[k].push(v); if (history[k].length > 40) history[k].shift(); });
-            graphs.replaceChildren(...Object.entries(history).map(([k, v]) => graph(k, v)));
-            const all = (label, fn) => btn(label, () => { if (confirm(label + '?')) attempt(Promise.all(list.map((s) => fn(s.attributes.identifier))), label + ': sent'); });
-            rows.replaceChildren(h('div', { className: 'np-bar' }, h('b', { textContent: 'Control center' }), all('Start all', (id) => power(id, 'start')), all('Stop all', (id) => power(id, 'stop')), all('Back up all', backup), btn('Announce to all', () => {
-                const m = (prompt('Message for all running servers') || '').trim();
-                if (m) attempt(Promise.allSettled(list.map((s) => call('/servers/' + s.attributes.identifier + '/command', { command: 'say ' + m }))), 'Announcement sent');
-            })),
-                ...list.map(({ attributes: a }, i) => {
-                    const act = (label, signal) => btn(label, () => { if (signal === 'start' || confirm(label + ' ' + a.name + '?')) attempt(power(a.identifier, signal), label + ' sent'); });
-                    return h('div', { className: 'np-bar np-row' }, h('i', { className: 'np-led ' + (stats[i]?.current_state || '') }), h('a', { className: 'np-name', href: '/server/' + a.identifier, textContent: a.name }),
-                        h('small', { textContent: stats[i]?.current_state === 'running' ? Math.round(stats[i].resources.cpu_absolute) + '% CPU · ' + Math.round(stats[i].resources.memory_bytes / 1048576) + ' MB · up ' + (stats[i].resources.uptime / 3600000).toFixed(1) + ' h' : 'offline' }),
-                        act('Start', 'start'), act('Restart', 'restart'), act('Stop', 'stop'), btn('Backup', () => attempt(backup(a.identifier), 'Backup requested')));
-                }));
-            const events = (await (await call('/account/activity')).json()).data.slice(0, 6);
-            feed.replaceChildren(h('b', { textContent: 'Recent account activity' }), ...events.map(({ attributes: e }) =>
-                h('small', { textContent: new Date(e.timestamp).toLocaleString() + '  ·  ' + e.event })));
-        } catch (e) { dash.textContent = 'Overview unavailable: ' + e.message; }
-    }
-    setInterval(refresh, 15000);
+    const dash = h('div', { className: 'np-dash' }, hero);
 
     const COMMANDS = ['list', 'say ', 'save-all', 'stop', 'op ', 'deop ', 'kick ', 'ban ', 'pardon ', 'whitelist add ', 'whitelist remove ',
         'gamemode survival ', 'gamemode creative ', 'time set day', 'weather clear', 'tp ', 'give ', 'difficulty ', 'gamerule keepInventory true'];
@@ -233,7 +217,7 @@
 
     function enhance() {
         const card = document.querySelector('a[class*="ServerRow__StatusIndicatorBox"]');
-        if (location.pathname === '/' && card && dash.parentElement !== card.parentElement) { card.parentElement.prepend(dash); refresh(); }
+        if (location.pathname === '/' && card && dash.parentElement !== card.parentElement) { card.parentElement.prepend(dash); }
         const m = location.pathname.match(/^\/server\/([^/]+)\/?$/);
         if (!m) { if (win) close(); return; }
         const dock = document.querySelector('.nv-dock');
