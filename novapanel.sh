@@ -769,7 +769,7 @@ NovaPanel Control Center v$NOVA_VERSION
   bash novapanel.sh java             install another Java version
   bash novapanel.sh tunnel [quick|token|status|stop]
   bash novapanel.sh uninstall
-  bash novapanel.sh pterodactyl      Pterodactyl + Blueprint + extensions
+  bash novapanel.sh mcip             public Minecraft address
   bash novapanel.sh version
 
 Unattended install: NOVA_YES=1 NOVA_PORT=8080 NOVA_ADMIN_EMAIL=... NOVA_ADMIN_USER=... NOVA_ADMIN_PASS=... bash novapanel.sh install
@@ -799,12 +799,12 @@ menu() {
         printf '\n'
         choose "Install|set up everything" "Doctor|fix errored / crashed panel" "Start or restart|bring the panel up" \
             "Stop|take the panel offline" "Status|health and resources" "Logs|latest output" \
-            "More tools|port, admin, backup, Java, tunnel" "Pterodactyl|install with Blueprint" "Exit|close" || break
+            "More tools|port, admin, backup, Java, tunnel" "Minecraft IP|public address for players" "Exit|close" || break
         local act=""
         case "$CHOICE" in
             0) act=action_install ;; 1) act=action_doctor ;; 2) act=action_start ;; 3) act=action_stop ;;
             4) act=action_status ;; 5) act=action_logs ;;
-            7) bash "$SRC_DIR/pterodactyl-blueprint.sh" || true; read -r -p "  Press Enter " _; continue ;;
+            8) bash "$SRC_DIR/mc-tunnel.sh" || true; read -r -p "  Press Enter " _; continue ;;
             6)
                 banner; printf '\n'
                 choose "Change port|move to another port" "Admin account|create or reset password" "Backup|save database and settings" \
@@ -824,7 +824,7 @@ menu() {
 cmd="${1:-menu}"; shift || true
 case "$cmd" in
     menu) menu ;;
-    pterodactyl) exec bash "$SRC_DIR/pterodactyl-blueprint.sh" ;;
+    mcip) exec bash "$SRC_DIR/mc-tunnel.sh" ;;
     install|update|admin|start|stop|restart|status|logs|doctor|port|backup|restore|java|tunnel|uninstall) run_action "action_$cmd" "$@"; exit "$RC" ;;
     cloudflare) run_action action_tunnel "$@"; exit "$RC" ;;
     version|--version) echo "$NOVA_VERSION" ;;
