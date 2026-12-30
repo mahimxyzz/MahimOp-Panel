@@ -752,6 +752,14 @@ preflight() { # warn early instead of failing halfway
     (( disk >= 3000 )) || warn "Under 3 GB free disk."
 }
 
+action_languages() {
+    prime_sudo
+    run_step "Refreshing package lists" as_root apt-get update
+    run_step "Python, Go, Ruby, PHP, Lua, C/C++" as_root apt-get install -y python3 python3-venv python3-pip golang-go ruby-full php-cli lua5.4 build-essential
+    use_runtime_path
+    run_step "Bun and Deno" as_root env "PATH=$PATH" npm install -g bun deno || warn "Bun/Deno could not be installed."
+}
+
 usage() {
     cat <<USAGE
 NovaPanel Control Center v$NOVA_VERSION
@@ -766,6 +774,7 @@ NovaPanel Control Center v$NOVA_VERSION
   bash novapanel.sh backup
   bash novapanel.sh restore [file]
   bash novapanel.sh update
+  bash novapanel.sh languages        install Python, Go, Ruby, PHP, Lua, C/C++, Bun, Deno
   bash novapanel.sh java             install another Java version
   bash novapanel.sh tunnel [quick|token|status|stop]
   bash novapanel.sh uninstall
@@ -825,7 +834,7 @@ cmd="${1:-menu}"; shift || true
 case "$cmd" in
     menu) menu ;;
     mcip) exec bash "$SRC_DIR/mc-tunnel.sh" ;;
-    install|update|admin|start|stop|restart|status|logs|doctor|port|backup|restore|java|tunnel|uninstall) run_action "action_$cmd" "$@"; exit "$RC" ;;
+    install|update|admin|start|stop|restart|status|logs|doctor|port|backup|restore|java|languages|tunnel|uninstall) run_action "action_$cmd" "$@"; exit "$RC" ;;
     cloudflare) run_action action_tunnel "$@"; exit "$RC" ;;
     version|--version) echo "$NOVA_VERSION" ;;
     help|--help|-h) usage ;;

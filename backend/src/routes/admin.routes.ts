@@ -577,7 +577,7 @@ router.post('/servers/new', async (req: Request, res: Response) => {
             parseLimit(disk, 10240),
             parseLimit(cpu, 0),
             alloc.id,
-            Number(nest_id || egg.nest_id),
+            Number(egg.nest_id),
             egg.id,
             String(startup || egg.startup),
             String(image || 'java:auto'),
